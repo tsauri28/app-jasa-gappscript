@@ -1,0 +1,485 @@
+<script>
+/* ============================================================
+ *  HALAMAN KHUSUS — MANAJEMEN PESANAN JASA
+ *  (Laundry · Bengkel · Barbershop)
+ *  Daftarkan halaman: App.halaman.<kunci MENU> = async (v) => { ... }
+ *  Kustomisasi kartu MODUL: App.kartuInfo.<modul> = (row, refs) => html
+ * ============================================================ */
+(function () {
+'use strict';
+const { S, $, $$, esc, angka, uang, tgl, tglJam, hariIni, geserHari, ic, call, toast, openModal, konfirm, busy, nav, kartu, refMap, formModul, unduhCsv, isAdmin, Media, heroTeks, heroArt, pasangHero } = App;
+
+const STATUS = { antre: ['Antre', 'b-warn'], diproses: ['Diproses', 'b-pri'], selesai: ['Selesai', 'b-ok'], batal: ['Batal', 'b-mute'] };
+const BAYAR = { belum: ['Belum bayar', 'b-bad'], dp: ['DP', 'b-warn'], lunas: ['Lunas', 'b-ok'] };
+const ALUR = { antre: ['diproses', 'batal'], diproses: ['antre', 'selesai', 'batal'], selesai: [], batal: [] };
+const LBL = { antre: 'Antre', diproses: 'Diproses', selesai: 'Selesai', batal: 'Batal' };
+const AKSI = { antre: 'Kembali ke Antre', diproses: 'Mulai Diproses', selesai: 'Tandai Selesai', batal: 'Batalkan Pesanan' };
+const LANJUT = { antre: 'diproses', diproses: 'selesai' };
+const KATEGORI = { laundry: 'Laundry', bengkel: 'Bengkel', barbershop: 'Barbershop', lainnya: 'Lainnya' };
+const SATUAN = { layanan: 'per layanan', kg: 'per kg', pcs: 'per item', jam: 'per jam' };
+
+const bStatus = s => `<span class="badge ${(STATUS[s] || [s, 'b-mute'])[1]}">${esc((STATUS[s] || [s, s])[0])}</span>`;
+const bBayar = b => `<span class="badge ${(BAYAR[b] || [b, 'b-mute'])[1]}">${esc((BAYAR[b] || [b, b])[0])}</span>`;
+const katLabel = k => KATEGORI[k] || k || '—';
+const namaLayanan = o => (o.items || []).map(i => i.nama_layanan).join(', ') || 'Belum ada layanan';
+
+/* grafik batang dua seri */
+function grafik(data, a, b, la, lb) {
+  const mx = Math.max(1, ...data.map(d => Math.max(Number(d[a]) || 0, Number(d[b]) || 0)));
+  return `<div class="legend"><span><i style="background:var(--pri-d)"></i>${esc(la)}</span><span><i style="background:var(--pri-l);border:1px solid var(--pri)"></i>${esc(lb)}</span></div>
+    <div class="chart" role="img" aria-label="Grafik ${esc(la)} dan ${esc(lb)}">${data.map((d, i) => `<div class="col" title="${tgl(d.tgl || d.tanggal)}: ${esc(la)} ${d[a]}, ${esc(lb)} ${d[b]}"><div class="bars"><div class="bar a" style="height:${Math.round((Number(d[a]) || 0) / mx * 128)}px"></div><div class="bar b" style="height:${Math.round((Number(d[b]) || 0) / mx * 128)}px"></div></div><div class="lbl">${i % 2 && data.length > 10 ? '' : String(d.tgl || d.tanggal).slice(8)}</div></div>`).join('')}</div>`;
+}
+
+/* grafik batang satu seri (pendapatan harian) */
+function grafikSatu(data, k, label) {
+  const mx = Math.max(1, ...data.map(d => Number(d[k]) || 0));
+  return `<div class="legend"><span><i style="background:var(--pri-d)"></i>${esc(label)}</span></div>
+    <div class="chart" role="img" aria-label="Grafik ${esc(label)}">${data.map((d, i) => `<div class="col" title="${tgl(d.tanggal)}: ${esc(label)} ${angka(d[k])}"><div class="bars"><div class="bar a" style="height:${Math.round((Number(d[k]) || 0) / mx * 128)}px"></div></div><div class="lbl">${i % 2 && data.length > 10 ? '' : String(d.tanggal).slice(8)}</div></div>`).join('')}</div>`;
+}
+
+/* ilustrasi beranda bawaan — mengikuti warna tema */
+const HERO_SVG = `<svg viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Ilustrasi papan status pesanan jasa">
+<rect width="640" height="400" style="fill:var(--pri-l)"/>
+<circle cx="548" cy="74" r="44" style="fill:var(--pri-ll)"/>
+<rect y="322" width="640" height="78" style="fill:var(--pri)" opacity=".3"/>
+<rect x="64" y="300" width="512" height="16" rx="8" style="fill:var(--pri-d)" opacity=".5"/>
+<rect x="86" y="118" width="140" height="170" rx="12" style="fill:var(--card)"/>
+<rect x="250" y="96" width="140" height="192" rx="12" style="fill:var(--card)"/>
+<rect x="414" y="118" width="140" height="170" rx="12" style="fill:var(--card)"/>
+<circle cx="112" cy="150" r="10" style="fill:var(--warn)"/>
+<rect x="130" y="143" width="70" height="14" rx="7" style="fill:var(--pri-l)"/>
+<rect x="104" y="182" width="104" height="10" rx="5" style="fill:var(--pri-l)"/>
+<rect x="104" y="202" width="84" height="10" rx="5" style="fill:var(--pri-l)"/>
+<rect x="104" y="238" width="104" height="30" rx="8" style="fill:var(--pri-ll)"/>
+<circle cx="276" cy="128" r="10" style="fill:var(--pri-d)"/>
+<rect x="294" y="121" width="70" height="14" rx="7" style="fill:var(--pri-l)"/>
+<rect x="268" y="166" width="104" height="10" rx="5" style="fill:var(--pri-l)"/>
+<rect x="268" y="186" width="84" height="10" rx="5" style="fill:var(--pri-l)"/>
+<rect x="268" y="226" width="104" height="42" rx="8" style="fill:var(--pri-l)"/>
+<circle cx="440" cy="150" r="10" style="fill:var(--ok)"/>
+<rect x="458" y="143" width="70" height="14" rx="7" style="fill:var(--pri-l)"/>
+<rect x="432" y="182" width="104" height="10" rx="5" style="fill:var(--pri-l)"/>
+<rect x="432" y="202" width="84" height="10" rx="5" style="fill:var(--pri-l)"/>
+<path d="M436 246l14 14 26-30" style="fill:none;stroke:var(--ok)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+function waHref(telpon, pesan) {
+  const no = String(telpon || '').replace(/\D/g, '');
+  if (!no) return '';
+  const n = no.charAt(0) === '0' ? '62' + no.slice(1) : no.charAt(0) === '8' ? '62' + no : no;
+  return `https://wa.me/${n}?text=${encodeURIComponent(pesan)}`;
+}
+
+/* ============================================================
+ * BERANDA
+ * ============================================================ */
+App.halaman.beranda = async v => {
+  const d = await call('dashboard'), st = d.stats, H = heroTeks();
+  v.innerHTML = `<section class="hero"><div><h1>${esc(H.judul)}</h1><p class="lead">${esc(H.lead)}</p>
+    <div class="cta"><button class="btn btn-primary" id="njp" type="button">${ic('plus')} Pesanan Baru</button><a class="btn btn-ghost" href="#/pesanan" data-go="pesanan">Lihat Pesanan</a></div>
+    <div class="stats"><div><b>${angka(st.pesanan_hari)}</b><span>Pesanan hari ini</span></div><div><b>${angka(st.antre)}</b><span>Antre</span></div><div><b>${angka(st.diproses)}</b><span>Diproses</span></div></div></div>
+    <div class="art">${heroArt(HERO_SVG)}</div></section>
+    <section class="sec"><div class="sec-h"><div><h3>Layanan favorit</h3><p>Paling laris 30 hari terakhir</p></div><div class="arrows"><button id="kl" type="button" aria-label="Geser kiri">${ic('l', 14)}</button><button id="kr" type="button" aria-label="Geser kanan">${ic('r', 14)}</button></div></div>
+    ${d.unggulan.length ? `<div class="carousel" id="car">${d.unggulan.map(l => kartu('layanan', l, {})).join('')}</div>` : '<div class="empty">Belum ada layanan. Tambahkan lewat menu Layanan.</div>'}</section>
+    <section class="sec"><div class="cards4">
+      <div class="card kpi"><small>Pendapatan bulan ini</small><b>${uang(st.pendapatan_bulan)}</b></div>
+      <div class="card kpi"><small>Selesai bulan ini</small><b>${angka(st.selesai_bulan)} <span class="muted">pesanan</span></b></div>
+      <div class="card kpi ${st.belum_lunas ? 'warn' : ''}"><small>Belum lunas</small><b>${angka(st.belum_lunas)} <span class="muted">${uang(st.belum_lunas_nilai)}</span></b></div>
+      <div class="card kpi ${st.terlambat ? 'warn' : ''}"><small>Melewati estimasi</small><b>${angka(st.terlambat)} <span class="muted">pesanan</span></b></div></div></section>
+    <section class="sec"><div class="two">
+      <div class="card"><h4>Arus pesanan 14 hari</h4>${grafik(d.tren, 'masuk', 'selesai', 'Masuk', 'Selesai')}</div>
+      <div class="card"><h4>Terlambat · melewati estimasi (${st.terlambat})</h4>${d.terlambat.length ? daftarPerhatian(d.terlambat, 'estimasi') : '<div class="empty">Semua pesanan sesuai estimasi. 🎉</div>'}</div></div></section>
+    <section class="sec" style="padding-bottom:48px"><div class="two">
+      <div class="card"><h4>Belum lunas (${st.belum_lunas})</h4>${d.belum_lunas.length ? daftarPerhatian(d.belum_lunas, 'sisa') : '<div class="empty">Semua pesanan sudah lunas. 🎉</div>'}</div>
+      <div class="card"><h4>Pesanan terbaru</h4>${d.terbaru.length ? `<div class="list">${d.terbaru.map(o => barisRingkas(o)).join('')}</div>` : '<div class="empty">Belum ada pesanan. Klik “Pesanan Baru” untuk memulai.</div>'}</div></div></section>`;
+
+  pasangHero(v);
+  $('#njp', v).onclick = () => formPesanan(() => nav('beranda'));
+  $('[data-go]', v).onclick = e => { e.preventDefault(); nav('pesanan'); };
+  pasangKlik(v);
+  const car = $('#car', v);
+  if (car) {
+    $('#kl', v).onclick = () => car.scrollBy({ left: -340, behavior: 'smooth' });
+    $('#kr', v).onclick = () => car.scrollBy({ left: 340, behavior: 'smooth' });
+    $$('.icard', car).forEach(c => c.onclick = () => nav('layanan'));
+  }
+};
+
+function barisRingkas(o) {
+  return `<div class="li"><div style="min-width:0"><b>${esc(o.no_pesanan)} · ${esc(o.nama_pelanggan)}</b><small>${esc(namaLayanan(o))}</small></div>
+    <div style="text-align:right;flex:none">${bStatus(o.status)}<small>${tgl(o.tgl_masuk)} · ${uang(o.total)}</small></div></div>`;
+}
+
+function daftarPerhatian(rows, mode) {
+  return `<div class="list">${rows.map(o => `<div class="li"><div style="min-width:0"><b>${esc(o.no_pesanan)} · ${esc(o.nama_pelanggan)}</b><small>${esc(o.layanan || namaLayanan(o))}</small></div>
+    <div style="text-align:right;flex:none"><small>${mode === 'sisa' ? 'sisa ' + uang(o.sisa) : 'est. ' + tgl(o.estimasi)}</small>
+    <button class="btn btn-line btn-sm" data-id="${esc(o.id_pesanan)}" type="button" style="margin-top:6px">Detail</button></div></div>`).join('')}</div>`;
+}
+
+/** Pasang klik baris pesanan → modal detail. */
+function pasangKlik(v) {
+  $$('[data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, () => nav(S.page)));
+}
+
+/* ============================================================
+ * PESANAN (daftar + papan status)
+ * ============================================================ */
+App.halaman.pesanan = async v => {
+  let tab = 'daftar';
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Pesanan</h2><p class="sub">Pesanan masuk, status pengerjaan, dan pembayarannya.</p></div>
+    <button class="btn btn-primary" id="add" type="button">${ic('plus')} Pesanan Baru</button></div>
+    <div class="tabs"><button data-t="daftar" class="on" type="button">Daftar</button><button data-t="papan" type="button">Papan Status</button></div>
+    <div id="isi"></div></div>`;
+  const show = async () => {
+    $$('.tabs button', v).forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    try { tab === 'daftar' ? await tampilDaftar(v) : await tampilPapan(v); }
+    catch (e) { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; }
+  };
+  $$('.tabs button', v).forEach(b => b.onclick = () => { tab = b.dataset.t; show(); });
+  $('#add', v).onclick = () => formPesanan(show);
+  await show();
+};
+
+async function tampilDaftar(v) {
+  let dari = geserHari(hariIni(), -30), sampai = hariIni(), status = 'semua', q = '';
+  let data = await call('pesanan_list', { dari, sampai });
+  $('#isi', v).innerHTML = `<div class="bar"><div class="chips" id="ch"></div>
+    <input type="date" id="d1" value="${dari}" aria-label="Dari tanggal"><input type="date" id="d2" value="${sampai}" aria-label="Sampai tanggal">
+    <input type="search" id="q" placeholder="Cari no. pesanan, pelanggan, layanan…" aria-label="Cari pesanan"></div><div id="tb"></div>`;
+  const reload = async () => {
+    data = await call('pesanan_list', { dari, sampai }); draw();
+  };
+  const draw = () => {
+    const cnt = k => k === 'semua' ? data.length : data.filter(o => o.status === k).length;
+    $('#ch', v).innerHTML = ['semua', 'antre', 'diproses', 'selesai', 'batal'].map(k =>
+      `<button class="chip ${k === status ? 'on' : ''}" data-f="${k}" type="button">${k === 'semua' ? 'Semua' : LBL[k]} (${cnt(k)})</button>`).join('');
+    $$('#ch .chip', v).forEach(c => c.onclick = () => { status = c.dataset.f; draw(); });
+    const t = q.toLowerCase();
+    const L = data.filter(o => (status === 'semua' || o.status === status) &&
+      (!t || [o.no_pesanan, o.nama_pelanggan, o.telepon, namaLayanan(o), o.petugas].join(' ').toLowerCase().includes(t)));
+    $('#tb', v).innerHTML = L.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>No. Pesanan</th><th>Tanggal</th><th>Pelanggan</th><th>Layanan</th><th class="num">Total</th><th>Bayar</th><th>Status</th><th></th></tr></thead>
+      <tbody>${L.map(o => `<tr><td><b>${esc(o.no_pesanan)}</b><small>${esc(o.jam)} · ${esc(o.petugas)}</small></td>
+        <td style="white-space:nowrap">${tgl(o.tgl_masuk)}<small>${o.estimasi ? 'est. ' + tgl(o.estimasi) : ''}</small></td>
+        <td>${esc(o.nama_pelanggan)}<small>${esc(o.telepon || '—')}</small></td>
+        <td>${esc(namaLayanan(o))}<small>${angka(o.jumlah_item)} item${o.nama_tenaga ? ' · ' + esc(o.nama_tenaga) : ''}</small></td>
+        <td class="num money">${uang(o.total)}</td>
+        <td>${bBayar(o.status_bayar)}${o.sisa > 0 ? `<small>sisa ${uang(o.sisa)}</small>` : '<small>lunas</small>'}</td>
+        <td>${bStatus(o.status)}${o.terlambat ? '<span class="badge b-bad">Telat</span>' : ''}</td>
+        <td class="act"><button class="btn btn-line btn-sm" data-id="${esc(o.id_pesanan)}" type="button">Detail</button></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">${data.length ? 'Tidak ada pesanan yang cocok.' : 'Belum ada pesanan pada periode ini. Klik “Pesanan Baru” untuk mencatat.'}</div>`;
+    $$('#tb [data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, reload));
+  };
+  $('#q', v).oninput = e => { q = e.target.value; draw(); };
+  $('#d1', v).onchange = e => { dari = e.target.value; reload().catch(er => toast(er.message, 'err')); };
+  $('#d2', v).onchange = e => { sampai = e.target.value; reload().catch(er => toast(er.message, 'err')); };
+  draw();
+}
+
+async function tampilPapan(v) {
+  let data = await call('pesanan_list', { dari: '', sampai: '' });
+  const kolom = ['antre', 'diproses', 'selesai', 'batal'];
+  const gambar = () => {
+    $('#isi', v).innerHTML = `<div class="kanban">${kolom.map(k => {
+      const list = data.filter(o => o.status === k);
+      return `<div class="kol"><div class="kol-h"><span>${bStatus(k)}</span><span class="muted">${angka(list.length)}</span></div>
+        ${list.length ? list.map(o => {
+          const next = LANJUT[k];
+          return `<div class="kcard"><button class="kc-body" data-id="${esc(o.id_pesanan)}" type="button">
+            <div class="kc-top"><b>${esc(o.no_pesanan)}</b><small>${tgl(o.tgl_masuk)}</small></div>
+            <div class="kc-nm">${esc(o.nama_pelanggan)}</div>
+            <small class="kc-ly">${esc(namaLayanan(o))}</small>
+            <div class="kc-row"><span class="money">${uang(o.total)}</span><small>${o.sisa > 0 ? 'sisa ' + uang(o.sisa) : bBayar(o.status_bayar)}</small></div></button>
+            <div class="kc-act">${next ? `<button class="btn btn-primary btn-sm" data-next="${esc(o.id_pesanan)}" data-ke="${next}" type="button">${ic('r', 14)} ${next === 'selesai' ? 'Selesai' : 'Mulai Diproses'}</button>` : ''}</div></div>`;
+        }).join('') : '<div class="empty">Kosong</div>'}</div>`;
+    }).join('')}</div>`;
+    $$('.kc-body', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, gambar));
+    $$('[data-next]', v).forEach(b => b.onclick = async () => {
+      const ke = b.dataset.ke;
+      try {
+        await busy(b, () => call('pesanan_status', { id_pesanan: b.dataset.next, ke }));
+        toast(`Pesanan dipindah ke ${LBL[ke]}.`, 'ok');
+        data = await call('pesanan_list', { dari: '', sampai: '' }); gambar();
+      } catch (er) { toast(er.message, 'err'); }
+    });
+  };
+  gambar();
+}
+
+/* ============================================================
+ * DETAIL PESANAN (modal)
+ * ============================================================ */
+async function bukaDetail(id, after) {
+  let o;
+  try { o = await call('pesanan_detail', { id_pesanan: id }); }
+  catch (er) { return toast(er.message, 'err'); }
+  if (!o) return toast('Pesanan tidak ditemukan.', 'err');
+
+  const pesan = `Halo ${o.nama_pelanggan}, pesanan ${o.no_pesanan} berstatus ${o.label_status}. ${o.items.map(i => i.nama_layanan).join(', ')} — total ${uang(o.total)}${o.sisa > 0 ? `, sisa ${uang(o.sisa)}` : ' (lunas)'}. Terima kasih!`;
+  const wa = waHref(o.telepon, pesan);
+  const langkah = ALUR[o.status] || [];
+
+  const m = openModal({ title: `${o.no_pesanan} · ${o.nama_pelanggan}`, wide: true, html: `
+    <div class="kv">
+      <div><small>Tanggal masuk</small><b>${tgl(o.tgl_masuk)} · ${esc(o.jam || '—')}</b></div>
+      <div><small>Estimasi selesai</small><b>${o.estimasi ? tgl(o.estimasi) : '—'}${o.terlambat ? ' <span class="badge b-bad">Terlambat</span>' : ''}</b></div>
+      <div><small>Status pengerjaan</small>${bStatus(o.status)}${o.tgl_selesai ? `<small style="display:block">selesai ${tgl(o.tgl_selesai)}</small>` : ''}</div>
+      <div><small>Pembayaran</small>${bBayar(o.status_bayar)}<small style="display:block">${o.sisa > 0 ? 'sisa ' + uang(o.sisa) : 'sudah lunas'}</small></div>
+      <div><small>Petugas</small><b>${esc(o.petugas || '—')}</b></div>
+      <div><small>Tenaga</small><b>${esc(o.nama_tenaga || '—')}</b></div>
+      ${o.keluhan ? `<div style="grid-column:1/-1"><small>Keluhan / permintaan</small>${esc(o.keluhan)}</div>` : ''}
+      ${o.catatan ? `<div style="grid-column:1/-1"><small>Catatan</small>${esc(o.catatan)}</div>` : ''}
+    </div>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>Layanan</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Subtotal</th></tr></thead>
+      <tbody>${o.items.map(i => `<tr><td><b>${esc(i.nama_layanan)}</b><small>${esc(i.satuan)}</small></td><td class="num">${angka(i.qty)}</td><td class="num">${uang(i.harga)}</td><td class="num money">${uang(i.subtotal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td>${o.dibayar > 0 ? 'dibayar ' + uang(o.dibayar) : ''}</td><td class="num">${uang(o.total)}</td></tr></tfoot></table></div>
+    ${o.pembayaran.length ? `<div class="info" style="margin-top:12px"><b>Riwayat pembayaran</b><div class="list">${o.pembayaran.map(b => `<div class="li"><div><b>${esc(b.jenis === 'dp' ? 'DP' : 'Pelunasan')} ${uang(b.jumlah)}</b><small>${tgl(b.tanggal)} · ${esc(b.metode)} · ${esc(b.petugas)}</small></div></div>`).join('')}</div></div>` : ''}
+    <div style="margin-top:16px"><h4>Riwayat status</h4><ul class="tl">${(o.riwayat || []).map(r => `<li><b>${esc(r.dari_label)} → ${esc(r.ke_label)}</b><small>${esc(tglJam(r.waktu))} · ${esc(r.oleh)}${r.catatan ? ' · ' + esc(r.catatan) : ''}</small></li>`).join('') || '<li><small>Belum ada riwayat.</small></li>'}</ul></div>
+    <div class="mfoot">
+      ${wa ? `<a class="btn btn-line" href="${esc(wa)}" target="_blank" rel="noopener">${ic('ext')} Kirim WA</a>` : ''}
+      ${o.status !== 'batal' && o.sisa > 0 ? '<button class="btn btn-line" id="byr" type="button">Bayar</button>' : ''}
+      <span class="sp"></span>
+      ${langkah.map((ke, i) => `<button class="btn ${ke === 'batal' ? 'btn-danger' : ke === 'selesai' ? 'btn-primary' : 'btn-line'}" data-ke="${ke}" type="button">${esc(AKSI[ke])}</button>`).join('')}
+      <button class="btn btn-ghost" data-x type="button">Tutup</button>
+    </div>` });
+
+  const muatUlang = () => { m.close(); after && after(); };
+  if (m.$('#byr')) m.$('#byr').onclick = () => formBayar(o, () => { m.close(); after && after(); });
+  m.$$('[data-ke]').forEach(b => b.onclick = async () => {
+    const ke = b.dataset.ke;
+    if (ke === 'batal' && !await konfirm(`Batalkan pesanan ${o.no_pesanan}? Statusnya menjadi Batal dan tidak bisa diubah lagi.`, 'Batalkan')) return;
+    try {
+      await busy(b, () => call('pesanan_status', { id_pesanan: o.id_pesanan, ke }));
+      toast(`Status pesanan menjadi ${LBL[ke]}.`, 'ok');
+      muatUlang();
+    } catch (er) { toast(er.message, 'err'); }
+  });
+  return m;
+}
+
+/* ============================================================
+ * FORM PESANAN BARU
+ * ============================================================ */
+async function formPesanan(after) {
+  let resP, resL, resT;
+  try {
+    [resP, resL, resT] = await Promise.all([
+      call('data_list', { modul: 'pelanggan' }), call('data_list', { modul: 'layanan' }), call('data_list', { modul: 'tenaga' })
+    ]);
+  } catch (e) { return toast(e.message, 'err'); }
+  let pel = resP.rows, lay = resL.rows.filter(x => x.status !== 'nonaktif'), ten = resT.rows.filter(x => x.status !== 'nonaktif');
+  if (!pel.length) return toast('Belum ada pelanggan. Tambahkan dulu lewat menu Pelanggan.', 'err');
+  if (!lay.length) return toast('Belum ada layanan aktif. Tambahkan dulu lewat menu Layanan.', 'err');
+
+  const sel = [];
+  let estOtomatis = true;
+  const m = openModal({ title: 'Pesanan Baru', wide: true, html: `<form id="f" class="stack">
+    <div class="form2">
+      <label class="field"><span>Pelanggan *</span><span class="duo"><select id="pl" required>${pel.map(p => `<option value="${esc(p.id_pelanggan)}">${esc(p.nama)}</option>`).join('')}</select><button class="btn btn-line" id="plb" type="button" title="Tambah pelanggan baru" aria-label="Tambah pelanggan baru">${ic('plus', 16)}</button></span></label>
+      <label class="field"><span>Tenaga / penanggung jawab <em>(opsional)</em></span><select id="tn"><option value="">— tidak ditentukan —</option>${ten.map(t => `<option value="${esc(t.id_tenaga)}">${esc(t.nama)} · ${esc(t.peran)}</option>`).join('')}</select></label>
+      <label class="field"><span>Tanggal masuk</span><input type="date" id="tg" value="${hariIni()}" max="${hariIni()}" required></label>
+      <label class="field"><span>Estimasi selesai</span><input type="date" id="est"></label>
+    </div>
+    <label class="field"><span>Keluhan / permintaan <em>(opsional)</em></span><textarea id="kl" maxlength="500" placeholder="mis. baju putih jangan disetrika terlalu panas, rem depan bunyi…"></textarea></label>
+    <div class="field"><span>Layanan *</span><input id="lc" type="search" placeholder="Ketik nama layanan untuk menambahkan…" autocomplete="off"><div class="pick" id="pk" hidden></div><div class="lines" id="ln"></div></div>
+    <label class="field"><span>Catatan internal <em>(opsional)</em></span><input id="ct" maxlength="300" placeholder="mis. bayar ambil nanti"></label>
+    <div class="sumline"><span>Total</span><b id="tot">${uang(0)}</b></div>
+    <div class="mfoot"><span class="sp"></span><button type="button" class="btn btn-ghost" data-x>Batal</button><button class="btn btn-primary">Simpan Pesanan</button></div></form>` });
+
+  const byId = id => lay.find(l => String(l.id_layanan) === String(id));
+  const hitungEstimasi = () => {
+    if (!estOtomatis) return;
+    const d = Math.max(0, ...sel.map(x => Number((byId(x.id_layanan) || {}).durasi_hari) || 0));
+    m.$('#est').value = geserHari(m.$('#tg').value || hariIni(), d);
+  };
+  const hitung = () => {
+    const total = sel.reduce((a, x) => a + Math.round((Number((byId(x.id_layanan) || {}).harga) || 0) * (Number(x.qty) || 0)), 0);
+    m.$('#tot').textContent = uang(total);
+    hitungEstimasi();
+  };
+  const drawLines = () => {
+    m.$('#ln').innerHTML = sel.length ? sel.map((x, i) => {
+      const l = byId(x.id_layanan) || { nama: '(layanan)', harga: 0, satuan: '' };
+      return `<div class="line"><div style="min-width:0"><b>${esc(l.nama)}</b><small class="muted" style="display:block">${esc(katLabel(l.kategori))} · ${uang(l.harga)} ${esc(SATUAN[l.satuan] || l.satuan || '')}</small></div>
+        <input type="number" min="0" step="any" value="${esc(x.qty)}" data-q="${i}" aria-label="Jumlah ${esc(l.nama)}" placeholder="Jumlah">
+        <span class="hrg" style="text-align:right;font-variant-numeric:tabular-nums">${uang(Math.round((Number(l.harga) || 0) * (Number(x.qty) || 0)))}</span>
+        <button type="button" class="rm" data-rm="${i}" aria-label="Hapus ${esc(l.nama)}">×</button></div>`;
+    }).join('') : `<div class="empty" style="padding:10px">Belum ada layanan dipilih. Ketik nama layanan di kolom pencarian.</div>`;
+    m.$$('[data-q]').forEach(el => el.oninput = () => {
+      const i = +el.dataset.q; sel[i].qty = el.value;
+      const l = byId(sel[i].id_layanan) || { harga: 0 };
+      const hrg = el.parentElement.querySelector('.hrg');
+      if (hrg) hrg.textContent = uang(Math.round((Number(l.harga) || 0) * (Number(el.value) || 0)));
+      hitung();
+    });
+    m.$$('[data-rm]').forEach(el => el.onclick = () => { sel.splice(+el.dataset.rm, 1); drawLines(); });
+    hitung();
+  };
+  const drawPick = () => {
+    const t = m.$('#lc').value.toLowerCase().trim(), box = m.$('#pk');
+    const L = lay.filter(l => !sel.some(x => String(x.id_layanan) === String(l.id_layanan)) &&
+      (!t || [l.nama, katLabel(l.kategori), l.satuan].join(' ').toLowerCase().includes(t))).slice(0, 8);
+    box.hidden = !t && document.activeElement !== m.$('#lc');
+    box.innerHTML = L.length ? L.map(l => `<button type="button" data-l="${esc(l.id_layanan)}"><span><b>${esc(l.nama)}</b> <span class="muted">· ${esc(katLabel(l.kategori))}</span></span><span class="badge b-pri">${uang(l.harga)}</span></button>`).join('')
+      : `<div class="empty">${t ? 'Tidak ada layanan yang cocok.' : 'Ketik untuk mencari layanan.'}</div>`;
+    $$('button', box).forEach(b => b.onmousedown = e => {
+      e.preventDefault();
+      const l = byId(b.dataset.l); if (!l) return;
+      sel.push({ id_layanan: String(l.id_layanan), qty: 1 });
+      m.$('#lc').value = ''; drawLines(); drawPick();
+      const inp = m.$(`[data-q="${sel.length - 1}"]`); if (inp) inp.focus();
+    });
+  };
+
+  m.$('#lc').oninput = drawPick;
+  m.$('#lc').onfocus = drawPick;
+  m.$('#lc').onblur = () => { setTimeout(() => { m.$('#pk').hidden = true; }, 120); };
+  m.$('#tg').onchange = hitung;
+  m.$('#est').oninput = () => { estOtomatis = false; };
+  m.$('#plb').onclick = () => formModul('pelanggan', null, resP, async () => {
+    try {
+      resP = await call('data_list', { modul: 'pelanggan' });
+      pel = resP.rows;
+      m.$('#pl').innerHTML = pel.map(p => `<option value="${esc(p.id_pelanggan)}">${esc(p.nama)}</option>`).join('');
+      if (pel.length) m.$('#pl').value = String(pel[pel.length - 1].id_pelanggan);
+    } catch (e) { toast(e.message, 'err'); }
+  });
+
+  drawLines();
+  m.$('#f').onsubmit = async e => {
+    e.preventDefault();
+    const items = sel.filter(x => Number(x.qty) > 0).map(x => ({ id_layanan: x.id_layanan, qty: Number(x.qty) }));
+    if (!items.length) return toast('Tambahkan minimal satu layanan dengan jumlah lebih dari nol.', 'err');
+    try {
+      const r = await busy($('.btn-primary', m.el), () => call('pesanan_baru', {
+        id_pelanggan: m.$('#pl').value, id_tenaga: m.$('#tn').value,
+        tgl_masuk: m.$('#tg').value, estimasi: m.$('#est').value,
+        keluhan: m.$('#kl').value, catatan: m.$('#ct').value, items
+      }));
+      m.close(); toast(`Pesanan ${r.no_pesanan} tersimpan (${uang(r.total)}).`, 'ok'); after && after();
+    } catch (er) { toast(er.message, 'err'); }
+  };
+  return m;
+}
+
+/* ============================================================
+ * FORM PEMBAYARAN (DP / pelunasan)
+ * ============================================================ */
+function formBayar(o, after) {
+  const m = openModal({ title: `Bayar ${o.no_pesanan}`, html: `<form id="f" class="stack">
+    <div class="info">Total <b>${uang(o.total)}</b> · sudah dibayar <b>${uang(o.dibayar)}</b> · sisa <b>${uang(o.sisa)}</b></div>
+    <label class="field"><span>Jumlah bayar *</span><input type="number" id="jml" min="1" step="1" value="${o.sisa}" required></label>
+    <label class="field"><span>Metode</span><select id="met"><option value="tunai">Tunai</option><option value="qris">QRIS</option><option value="transfer">Transfer</option><option value="debit">Debit</option></select></label>
+    <div class="mfoot"><span class="sp"></span><button type="button" class="btn btn-ghost" data-x>Batal</button><button class="btn btn-primary">Simpan Pembayaran</button></div></form>` });
+  m.$('#f').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const r = await busy($('.btn-primary', m.el), () => call('pesanan_bayar', {
+        id_pesanan: o.id_pesanan, jumlah: m.$('#jml').value, metode: m.$('#met').value
+      }));
+      m.close();
+      toast(r.sisa > 0 ? `Pembayaran tersimpan. Sisa tagihan ${uang(r.sisa)}.` : 'Lunas! Pembayaran tersimpan.', 'ok');
+      after && after();
+    } catch (er) { toast(er.message, 'err'); }
+  };
+  return m;
+}
+
+/* ============================================================
+ * RIWAYAT SERVIS PER PELANGGAN
+ * ============================================================ */
+App.halaman.riwayat = async v => {
+  const d = await call('riwayat_pelanggan', {});
+  const daftar = d.daftar || [];
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Riwayat Servis</h2><p class="sub">Jejak layanan tiap pelanggan — pesanan, status, dan pembayarannya.</p></div></div>
+    <div class="bar"><select id="pl" aria-label="Pilih pelanggan"><option value="">— Pilih pelanggan —</option>${daftar.map(p => `<option value="${esc(p.id_pelanggan)}">${esc(p.nama)}</option>`).join('')}</select>
+    <button class="btn btn-primary btn-sm" id="go" type="button">Tampilkan</button></div><div id="isi"></div></div>`;
+
+  const kosong = () => {
+    $('#isi', v).innerHTML = daftar.length
+      ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Pelanggan</th><th>HP</th><th class="num">Kunjungan</th><th class="num">Total belanja</th><th>Terakhir servis</th><th></th></tr></thead>
+         <tbody>${daftar.map(p => `<tr><td><b>${esc(p.nama)}</b><small>${esc(p.alamat || p.id_pelanggan)}</small></td><td>${esc(p.telepon || '—')}</td>
+           <td class="num">${angka(p.kunjungan)}</td><td class="num money">${uang(p.total)}</td>
+           <td style="white-space:nowrap">${p.terakhir ? tgl(p.terakhir) : '<span class="muted">belum pernah</span>'}</td>
+           <td class="act"><button class="btn btn-line btn-sm" data-pel="${esc(p.id_pelanggan)}" type="button">Lihat</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">Belum ada pelanggan. Tambahkan lewat menu Pelanggan, lalu pesanan akan muncul di sini.</div>';
+    $$('[data-pel]', v).forEach(b => b.onclick = () => { $('#pl', v).value = b.dataset.pel; muat(b.dataset.pel); });
+  };
+
+  const muat = async id => {
+    if (!id) return kosong();
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    let r;
+    try { r = await call('riwayat_pelanggan', { id_pelanggan: id }); }
+    catch (e) { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
+    const g = r.ringkas || {};
+    $('#isi', v).innerHTML = `<div class="cards4" style="margin-bottom:16px">
+        <div class="card kpi"><small>Kunjungan</small><b>${angka(g.kunjungan)} <span class="muted">kali</span></b></div>
+        <div class="card kpi"><small>Total belanja</small><b>${uang(g.total)}</b></div>
+        <div class="card kpi"><small>Sudah dibayar</small><b>${uang(g.dibayar)}</b></div>
+        <div class="card kpi"><small>Terakhir servis</small><b style="font-size:19px">${g.terakhir ? tgl(g.terakhir) : '—'}</b></div></div>
+      <div class="card"><h4>${esc(r.pelanggan.nama)} · ${esc(r.pelanggan.telepon || '')}${r.pelanggan.alamat ? ` <span class="muted">— ${esc(r.pelanggan.alamat)}</span>` : ''}</h4>
+      ${r.riwayat.length ? `<div class="list">${r.riwayat.map(o => `<div class="li"><div style="min-width:0"><b>${esc(o.no_pesanan)} · ${esc(namaLayanan(o))}</b>
+        <small>${tgl(o.tgl_masuk)}${o.estimasi ? ' → est. ' + tgl(o.estimasi) : ''}${o.tgl_selesai ? ' · selesai ' + tgl(o.tgl_selesai) : ''} · ${angka(o.jumlah_item)} item</small></div>
+        <div style="text-align:right;flex:none">${bStatus(o.status)}<small>${bBayar(o.status_bayar)} ${uang(o.total)}</small>
+        <button class="btn btn-line btn-sm" data-id="${esc(o.id_pesanan)}" type="button" style="margin-top:6px">Detail</button></div></div>`).join('')}</div>`
+      : '<div class="empty">Pelanggan ini belum punya pesanan.</div>'}</div>`;
+    $$('#isi [data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, () => muat(id)));
+  };
+
+  $('#go', v).onclick = () => muat($('#pl', v).value);
+  $('#pl', v).onchange = () => muat($('#pl', v).value);
+  kosong();
+};
+
+/* ============================================================
+ * LAPORAN
+ * ============================================================ */
+App.halaman.laporan = async v => {
+  const awal = hariIni().slice(0, 8) + '01';
+  v.innerHTML = `<div class="page"><div class="head"><div><h2 class="t">Laporan</h2><p class="sub">Rekap pesanan, layanan terlaris, dan pemasukan per periode.</p></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-line" id="csv" type="button">${ic('download')} CSV</button><button class="btn btn-line" id="prt" type="button">${ic('print')} Cetak</button></div></div>
+    <div class="bar"><input type="date" id="d1" value="${awal}" aria-label="Dari tanggal"><input type="date" id="d2" value="${hariIni()}" aria-label="Sampai tanggal">
+    <button class="btn btn-primary btn-sm" id="go" type="button">Tampilkan</button></div><div id="isi"></div></div>`;
+  let d = null;
+  const muat = async () => {
+    $('#isi', v).innerHTML = '<div class="boot"><div class="spin"></div></div>';
+    try { d = await call('laporan', { dari: $('#d1', v).value, sampai: $('#d2', v).value }); }
+    catch (e) { $('#isi', v).innerHTML = `<div class="alert">${esc(e.message)}</div>`; return; }
+    const T = d.total;
+    $('#isi', v).innerHTML = `<p class="sub" style="margin-bottom:14px">Periode <b>${tgl(d.dari)}</b> s.d. <b>${tgl(d.sampai)}</b></p>
+      <div class="cards4" style="margin-bottom:16px">
+        <div class="card kpi"><small>Pesanan masuk</small><b>${angka(T.pesanan)}</b></div>
+        <div class="card kpi"><small>Selesai</small><b>${angka(T.selesai)} <span class="muted">pesanan</span></b></div>
+        <div class="card kpi"><small>Pemasukan</small><b>${uang(T.omzet)}</b></div>
+        <div class="card kpi ${T.belum_lunas ? 'warn' : ''}"><small>Sisa tagihan</small><b>${uang(T.belum_lunas_nilai)}</b></div></div>
+      ${d.harian.length > 1 ? `<div class="card" style="margin-bottom:16px"><h4>Pemasukan harian</h4>${grafikSatu(d.harian, 'omzet', 'Pemasukan')}</div>` : ''}
+      <div class="two" style="margin-bottom:16px">
+        <div class="card"><h4>Rekap layanan</h4>${d.layanan.length ? `<div class="tblwrap"><table class="tbl"><thead><tr><th>Layanan</th><th class="num">Qty</th><th class="num">Pesanan</th><th class="num">Pemasukan</th></tr></thead>
+          <tbody>${d.layanan.map(r => `<tr><td><b>${esc(r.nama)}</b><small>${esc(r.satuan)}</small></td><td class="num">${angka(r.qty)}</td><td class="num">${angka(r.pesanan)}</td><td class="num money">${uang(r.omzet)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><td colspan="2">Total</td><td class="num">${angka(d.layanan.reduce((a, r) => a + r.pesanan, 0))}</td><td class="num">${uang(T.omzet)}</td></tr></tfoot></table></div>` : '<div class="empty">Belum ada pesanan pada periode ini.</div>'}</div>
+        <div class="card"><h4>Pelanggan teratas</h4>${d.pelanggan.length ? `<div class="list">${d.pelanggan.map(p => `<div class="li"><div style="min-width:0"><b>${esc(p.nama)}</b><small>${esc(p.telepon || '—')}</small></div>
+          <div style="text-align:right;flex:none"><span class="money">${uang(p.total)}</span><small>${angka(p.pesanan)} pesanan</small></div></div>`).join('')}</div>` : '<div class="empty">Belum ada data.</div>'}</div></div>
+      <div class="card"><h4>Belum lunas (${T.belum_lunas})</h4>${d.belum_lunas.length ? `<div class="list">${d.belum_lunas.map(o => `<div class="li"><div style="min-width:0"><b>${esc(o.no_pesanan)} · ${esc(o.nama_pelanggan)}</b><small>${esc(o.layanan)}</small></div>
+        <div style="text-align:right;flex:none"><span class="money bad">${uang(o.sisa)}</span><small>dari ${uang(o.total)}</small>
+        <button class="btn btn-line btn-sm" data-id="${esc(o.id_pesanan)}" type="button" style="margin-top:6px">Detail</button></div></div>`).join('')}</div>` : '<div class="empty">Semua pesanan pada periode ini sudah lunas. 🎉</div>'}</div>`;
+    $$('#isi [data-id]', v).forEach(b => b.onclick = () => bukaDetail(b.dataset.id, muat));
+  };
+  $('#go', v).onclick = muat;
+  $('#prt', v).onclick = () => window.print();
+  $('#csv', v).onclick = () => {
+    if (!d) return;
+    unduhCsv(`Laporan ${S.brand.nama} ${d.dari} s.d. ${d.sampai}`,
+      [['Layanan', 'Satuan', 'Qty', 'Jumlah pesanan', 'Pemasukan']].concat(
+        d.layanan.map(r => [r.nama, r.satuan, r.qty, r.pesanan, r.omzet])));
+  };
+  await muat();
+};
+
+/* ============================================================
+ * KARTU MODUL (baris ke-3)
+ * ============================================================ */
+App.kartuInfo.layanan = l => `<div class="stock ok">${uang(l.harga)} · ${esc(SATUAN[l.satuan] || l.satuan || '')}</div>`;
+
+})();
+</script>
